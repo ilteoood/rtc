@@ -442,3 +442,27 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  automerge:
+    needs:
+      - build-freebsd
+      - test-macOS-windows-binding
+      - test-linux-x64-musl-binding
+      - test-linux-aarch64-gnu-binding
+      - test-linux-aarch64-musl-binding
+      - test-linux-arm-gnueabihf-binding
+      - universal-macOS
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+      contents: write
+    steps:
+      - name: Merge Dependabot pull request
+        uses: fastify/github-action-merge-dependabot@v3
+        with:
+          github-token: ${{ secrets.AUTO_MERGE_TOKEN }}
+          target: minor
+          merge-method: merge
