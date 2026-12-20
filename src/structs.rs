@@ -107,11 +107,7 @@ impl Generator for ChunkIterator {
             });
           }
 
-          if self
-            .split_options
-            .chunk_strategy
-            .is_some_and(|chunk_strategy| chunk_strategy == ChunkStrategy::Paragraph)
-          {
+          if self.split_options.chunk_strategy == Some(ChunkStrategy::Paragraph) {
             let chunk_units = get_units(&current_text);
             let joiner_len = get_length(JOINER, &self.split_options.length_function);
 
