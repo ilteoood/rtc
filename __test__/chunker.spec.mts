@@ -248,6 +248,38 @@ describe('getChunk', () => {
     expect(getChunk([''], 0, 2)).toStrictEqual([''])
     expect(getChunk([], 0, 2)).toStrictEqual([])
   })
+
+  test('should return a new array without empty middle lines', () => {
+    const input = ['ab', '', 'cd']
+    const result = getChunk(input)
+    expect(result).toStrictEqual(['ab', 'cd'])
+    expect(result).not.toBe(input)
+    result[0] = 'changed'
+    expect(input[0]).toBe('ab')
+  })
+
+  test('should reject non-string elements', () => {
+    const input = ['abc', 123, 'def'] as unknown as string[]
+    expect(() => getChunk(input)).toThrow()
+    expect(() => getChunk(input, 0, 3)).toThrow()
+  })
+
+  test('should read array elements once', () => {
+    let reads = 0
+    const input = ['abcdef'] as string[]
+    Object.defineProperty(input, '0', {
+      get() {
+        reads += 1
+        return reads === 1 ? 'abcdef' : 'a'
+      }
+    })
+    expect(getChunk(input, 4, 5)).toStrictEqual(['e'])
+    expect(reads).toBe(1)
+  })
+
+  test('should slice non-ASCII lines by UTF-16 offsets', () => {
+    expect(getChunk(['😀abc'], 2, 4)).toStrictEqual(['ab'])
+  })
 })
 
 describe('split (coverage edge cases)', () => {
@@ -295,5 +327,21 @@ describe('split (coverage edge cases)', () => {
     // chunkSize 0 will force end === start
     const result = split([input], { chunkSize: 0 })
     expect(result[0]).toStrictEqual({ text: ['a'], start: 0, end: 1 })
+  })
+})
+
+describe('getChunk large input', () => {
+  test('should slice lines across many lines', () => {
+    const input = Array.from({ length: 40 }, (_, index) => `line-${index}-${'x'.repeat(index)}`)
+    expect(getChunk(input, 17, 113)).toStrictEqual([
+      'ne-2-xx',
+      'line-3-xxx',
+      'line-4-xxxx',
+      'line-5-xxxxx',
+      'line-6-xxxxxx',
+      'line-7-xxxxxxx',
+      'line-8-xxxxxxxx',
+      'line-9-xxxxxxx'
+    ])
   })
 })
