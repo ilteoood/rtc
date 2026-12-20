@@ -90,7 +90,7 @@ describe("getChunk", () => {
     const input = document;
 
     bench("rust", () => {
-      getChunkRust(input);
+      getChunkRust(input, 0, Number.MAX_SAFE_INTEGER);
     });
 
     bench("js", () => {

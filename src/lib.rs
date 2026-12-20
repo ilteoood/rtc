@@ -1,11 +1,8 @@
 #![deny(clippy::all)]
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
-
-use napi::bindgen_prelude::{Array, Env, FnArgs, FunctionRef, JsValue};
-use napi::iterator::Generator;
-use napi::{sys, Error, JsString, Result, Status};
 use crate::structs::{ChunkIterator, ChunkResult, SplitOptions};
+use napi::bindgen_prelude::{Array, Env};
+use napi::iterator::Generator;
+use napi::{sys, Error, JsString, JsValue, Result, Status};
 
 mod structs;
 mod utils;
@@ -97,168 +94,19 @@ fn slice_line(
   }
 
   let utf16 = line.into_utf16()?;
-  let units = &utf16.as_slice()[..line_length as usize];
-  Ok(env.create_string_utf16(&units[from as usize..to as usize])?.raw())
-}
-
-fn call_array_slice(
-  env: &Env,
-  array: Array,
-  start: u32,
-  end: u32,
-) -> Result<sys::napi_value> {
-  let mut slice_function = std::ptr::null_mut();
-  napi::check_status!(
-    unsafe {
-      sys::napi_get_named_property(
-        env.raw(),
-        array.raw(),
-        c"slice".as_ptr(),
-        &mut slice_function,
-      )
-    },
-    "Failed to get Array.slice"
-  )?;
-
-  let mut start_value = std::ptr::null_mut();
-  let mut end_value = std::ptr::null_mut();
-  napi::check_status!(unsafe { sys::napi_create_uint32(env.raw(), start, &mut start_value) })?;
-  napi::check_status!(unsafe { sys::napi_create_uint32(env.raw(), end, &mut end_value) })?;
-  let arguments = [start_value, end_value];
-  let mut result = std::ptr::null_mut();
-  napi::check_status!(
-    unsafe {
-      sys::napi_call_function(
-        env.raw(),
-        array.raw(),
-        slice_function,
-        arguments.len(),
-        arguments.as_ptr(),
-        &mut result,
-      )
-    },
-    "Failed to call Array.slice"
-  )?;
-  Ok(result)
-}
-
-fn set_array_element(
-  env: &Env,
-  array: sys::napi_value,
-  index: u32,
-  value: sys::napi_value,
-) -> Result<()> {
-  napi::check_status!(
-    unsafe { sys::napi_set_element(env.raw(), array, index, value) },
-    "Failed to set array element"
-  )
-}
-
-type BoundsHelper = FunctionRef<FnArgs<(sys::napi_value, u32, Option<u32>)>, Option<Vec<u32>>>;
-
-const BOUNDS_HELPER_THRESHOLD: usize = 32;
-
-const BOUNDS_HELPER_SCRIPT: &str = r#"(input, start, end) => {
-  if (input.length === 0) return null;
-  let currentLength = 0;
-  let startIndex = -1;
-  let startOffset = 0;
-  let endIndex = -1;
-  let endOffset = 0;
-  let lastLineLength = 0;
-  for (let index = 0; index < input.length; index++) {
-    const rowLength = input[index].length;
-    lastLineLength = rowLength;
-    currentLength += rowLength;
-    if (startIndex < 0 && currentLength >= start) {
-      startIndex = index;
-      startOffset = rowLength - (currentLength - start);
-    }
-    if (end !== null) {
-      if (currentLength > end) {
-        endIndex = index;
-        endOffset = rowLength - (currentLength - end);
-        break;
-      }
-    } else if (startIndex >= 0) {
-      endIndex = input.length - 1;
-      endOffset = index === endIndex ? rowLength : input[endIndex].length;
-      break;
-    }
-  }
-  if (startIndex < 0) return null;
-  if (end !== null && endIndex < 0) {
-    endIndex = input.length - 1;
-    endOffset = lastLineLength;
-  }
-  return [startIndex, startOffset, endIndex, endOffset];
-}"#;
-
-static BOUNDS_HELPERS: OnceLock<Mutex<HashMap<usize, Arc<BoundsHelper>>>> = OnceLock::new();
-
-fn bounds_helper(env: &Env) -> Result<Arc<BoundsHelper>> {
-  let env_key = env.raw() as usize;
-  let helpers = BOUNDS_HELPERS.get_or_init(|| Mutex::new(HashMap::new()));
-  {
-    let cached = helpers.lock().map_err(|_| {
+  let units = utf16
+    .as_slice()
+    .get(..line_length as usize)
+    .ok_or_else(|| {
       Error::new(
         Status::GenericFailure,
-        "Bounds helper cache lock poisoned".to_owned(),
+        "Line length exceeds string".to_owned(),
       )
     })?;
-    if let Some(helper) = cached.get(&env_key) {
-      return Ok(Arc::clone(helper));
-    }
-  }
-
-  let helper = Arc::new(env.run_script::<_, BoundsHelper>(BOUNDS_HELPER_SCRIPT)?);
-  let mut cached = helpers.lock().map_err(|_| {
-    Error::new(
-      Status::GenericFailure,
-      "Bounds helper cache lock poisoned".to_owned(),
-    )
-  })?;
-  if let Some(existing) = cached.get(&env_key) {
-    return Ok(Arc::clone(existing));
-  }
-  env.add_env_cleanup_hook(env_key, |env_key| {
-    if let Some(helpers) = BOUNDS_HELPERS.get() {
-      if let Ok(mut helpers) = helpers.lock() {
-        helpers.remove(&env_key);
-      }
-    }
-  })?;
-  cached.insert(env_key, Arc::clone(&helper));
-  Ok(helper)
-}
-
-fn find_chunk_bounds_with_helper(
-  env: &Env,
-  text: Array,
-  start: Option<u32>,
-  end: Option<u32>,
-) -> Result<Option<ChunkBounds>> {
-  let helper = bounds_helper(env)?;
-  let values: Option<Vec<u32>> =
-    helper
-      .borrow_back(env)?
-      .call(FnArgs::from((text.raw(), start.unwrap_or(0), end)))?;
-  let Some(values) = values else {
-    return Ok(None);
-  };
-  let [start_index, start_offset, end_index, end_offset] = values.as_slice() else {
-    return Err(Error::new(
-      Status::GenericFailure,
-      "Invalid chunk bounds from helper".to_owned(),
-    ));
-  };
-
-  Ok(Some(ChunkBounds {
-    start_index: *start_index as usize,
-    start_offset: *start_offset,
-    end_index: *end_index as usize,
-    end_offset: *end_offset,
-  }))
+  let slice = units
+    .get(from as usize..to as usize)
+    .ok_or_else(|| Error::new(Status::GenericFailure, "Invalid chunk bounds".to_owned()))?;
+  Ok(env.create_string_utf16(slice)?.raw())
 }
 
 #[napi(ts_return_type = "Array<string>")]
@@ -268,35 +116,30 @@ pub fn get_chunk<'env>(
   start: Option<u32>,
   end: Option<u32>,
 ) -> Result<sys::napi_value> {
-  if start.unwrap_or(0) == 0 && end.is_none() {
-    return Ok(text.raw());
+  let line_count = text.len() as usize;
+  let mut lines = Vec::with_capacity(line_count);
+  for index in 0..line_count {
+    lines.push(
+      text
+        .get::<JsString>(index as u32)?
+        .ok_or_else(|| Error::new(Status::InvalidArg, "Array index out of bounds".to_owned()))?,
+    );
   }
 
-  let line_count = text.len() as usize;
-  let bounds = if line_count > BOUNDS_HELPER_THRESHOLD {
-    find_chunk_bounds_with_helper(&env, text, start, end)?
-  } else {
-    find_chunk_bounds(line_count, start, end, |index| {
-      let line = text
-        .get::<JsString>(index as u32)?
-        .ok_or_else(|| Error::new(Status::InvalidArg, "Array index out of bounds".to_owned()))?;
-      line.utf16_len().map(|length| length as u32)
-    })?
-  };
+  let bounds = find_chunk_bounds(line_count, start, end, |index| {
+    lines[index].utf16_len().map(|length| length as u32)
+  })?;
 
   let Some(bounds) = bounds else {
     return Ok(Array::from_vec(&env, Vec::<sys::napi_value>::new())?.raw());
   };
 
-  let start_line = text
-    .get::<JsString>(bounds.start_index as u32)?
-    .ok_or_else(|| Error::new(Status::InvalidArg, "Array index out of bounds".to_owned()))?;
-  let start_length = start_line.utf16_len()? as u32;
+  let start_length = lines[bounds.start_index].utf16_len()? as u32;
 
   if bounds.start_index == bounds.end_index {
     let value = slice_line(
       &env,
-      start_line,
+      lines[bounds.start_index],
       start_length,
       bounds.start_offset,
       bounds.end_offset,
@@ -304,47 +147,40 @@ pub fn get_chunk<'env>(
     return Ok(Array::from_vec(&env, vec![value])?.raw());
   }
 
-  let end_line = text
-    .get::<JsString>(bounds.end_index as u32)?
-    .ok_or_else(|| Error::new(Status::InvalidArg, "Array index out of bounds".to_owned()))?;
-  let end_length = end_line.utf16_len()? as u32;
+  let end_length = lines[bounds.end_index].utf16_len()? as u32;
+  let mut result = Vec::with_capacity(bounds.end_index - bounds.start_index + 1);
 
-  let include_start = bounds.start_offset < start_length;
-  let include_end = bounds.end_offset > 0;
-  let first_index = if include_start {
-    bounds.start_index
-  } else {
-    bounds.start_index + 1
-  };
-  let last_index = if include_end {
-    bounds.end_index
-  } else {
-    bounds.end_index - 1
-  };
-
-  if first_index > last_index {
-    return Ok(Array::from_vec(&env, Vec::<sys::napi_value>::new())?.raw());
-  }
-
-  let result = call_array_slice(&env, text, first_index as u32, (last_index + 1) as u32)?;
-
-  if include_start && bounds.start_offset > 0 {
-    let value = slice_line(
+  if bounds.start_offset < start_length {
+    result.push(slice_line(
       &env,
-      start_line,
+      lines[bounds.start_index],
       start_length,
       bounds.start_offset,
       start_length,
-    )?;
-    set_array_element(&env, result, 0, value)?;
+    )?);
   }
 
-  if include_end && bounds.end_offset < end_length {
-    let value = slice_line(&env, end_line, end_length, 0, bounds.end_offset)?;
-    set_array_element(&env, result, (last_index - first_index) as u32, value)?;
+  for line in lines
+    .iter()
+    .take(bounds.end_index)
+    .skip(bounds.start_index + 1)
+  {
+    if line.utf16_len()? > 0 {
+      result.push(line.raw());
+    }
   }
 
-  Ok(result)
+  if bounds.end_offset > 0 {
+    result.push(slice_line(
+      &env,
+      lines[bounds.end_index],
+      end_length,
+      0,
+      bounds.end_offset,
+    )?);
+  }
+
+  Ok(Array::from_vec(&env, result)?.raw())
 }
 
 #[napi]
@@ -365,88 +201,26 @@ pub fn split(text: Vec<String>, split_options: Option<SplitOptions>) -> Vec<Chun
 }
 
 #[cfg(test)]
-fn get_chunk_strings(text: &[String], start: Option<u32>, end: Option<u32>) -> Vec<String> {
-  let bounds = find_chunk_bounds(text.len(), start, end, |index| {
-    std::result::Result::<u32, ()>::Ok(text[index].encode_utf16().count() as u32)
-  })
-  .expect("infallible length lookup");
-
-  let Some(bounds) = bounds else {
-    return vec![];
-  };
-
-  let slice = |line: &String, from: u32, to: u32| -> String {
-    if from >= to {
-      return String::new();
-    }
-    let units: Vec<u16> = line.encode_utf16().collect();
-    String::from_utf16(&units[from as usize..to as usize]).expect("valid utf16 slice")
-  };
-  let length = |line: &String| line.encode_utf16().count() as u32;
-
-  if bounds.start_index == bounds.end_index {
-    return vec![slice(
-      &text[bounds.start_index],
-      bounds.start_offset,
-      bounds.end_offset,
-    )];
-  }
-
-  let mut result = vec![slice(
-    &text[bounds.start_index],
-    bounds.start_offset,
-    length(&text[bounds.start_index]),
-  )];
-  result.extend_from_slice(&text[bounds.start_index + 1..bounds.end_index]);
-  result.push(slice(&text[bounds.end_index], 0, bounds.end_offset));
-  result.into_iter().filter(|value| !value.is_empty()).collect()
-}
-
-#[cfg(test)]
-mod tests_get_chunk {
+mod tests_find_chunk_bounds {
   use super::*;
 
   #[test]
-  fn test_should_return_the_full_string_if_no_start_end_provided() {
-    assert_eq!(
-      get_chunk_strings(&[String::from("abcdefgh")], Option::None, Option::None),
-      vec![String::from("abcdefgh")]
-    );
-    assert_eq!(
-      get_chunk_strings(
-        &[
-          String::from("abc"),
-          String::from("def"),
-          String::from("gh")
-        ],
-        Option::None,
-        Option::None
-      ),
-      vec![
-        String::from("abc"),
-        String::from("def"),
-        String::from("gh")
-      ]
-    )
+  fn finds_bounds_without_start_or_end() {
+    let bounds = find_chunk_bounds(3, None, None, |index| Ok::<_, ()>([3u32, 3, 2][index]))
+      .unwrap()
+      .unwrap();
+    assert_eq!(bounds.start_index, 0);
+    assert_eq!(bounds.start_offset, 0);
+    assert_eq!(bounds.end_index, 2);
+    assert_eq!(bounds.end_offset, 2);
   }
 
   #[test]
-  fn test_should_return_substring_for_start_only() {
-    assert_eq!(
-      get_chunk_strings(&[String::from("abcdefgh")], Some(2), Option::None),
-      vec![String::from("cdefgh")]
-    );
-    assert_eq!(
-      get_chunk_strings(
-        &[
-          String::from("abc"),
-          String::from("def"),
-          String::from("gh")
-        ],
-        Some(3),
-        Option::None
-      ),
-      vec![String::from("def"), String::from("gh")]
-    );
+  fn finds_offset_for_start_only() {
+    let bounds = find_chunk_bounds(3, Some(3), None, |index| Ok::<_, ()>([3u32, 3, 2][index]))
+      .unwrap()
+      .unwrap();
+    assert_eq!((bounds.start_index, bounds.start_offset), (0, 3));
+    assert_eq!((bounds.end_index, bounds.end_offset), (2, 2));
   }
 }
