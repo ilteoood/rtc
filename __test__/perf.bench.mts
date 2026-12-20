@@ -1,4 +1,4 @@
-import { getChunk as getChunkJs, split as splitJs } from "@nearform/llm-chunk";
+import { getChunk as getChunkJs, split as splitJs } from "llm-splitter";
 import { bench, describe } from "vitest";
 import { ChunkStrategy, getChunk as getChunkRust, split as splitRust } from "..";
 

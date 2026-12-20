@@ -219,13 +219,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@nearform/llm-chunk@npm:^1.0.2":
-  version: 1.0.2
-  resolution: "@nearform/llm-chunk@npm:1.0.2"
-  checksum: 10c0/bd920438a665330616681fa5792563c18cce1e7267522c17796b78fa245efc024fe0afec64540f2c8ebf129eca41e091fd10a908274c5c55482a24c1da1d4bcc
-  languageName: node
-  linkType: hard
-
 "@npmcli/agent@npm:^3.0.0":
   version: 3.0.0
   resolution: "@npmcli/agent@npm:3.0.0"
@@ -1002,6 +995,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"llm-splitter@npm:^0.3.0":
+  version: 0.3.0
+  resolution: "llm-splitter@npm:0.3.0"
+  checksum: 10c0/2edf24762f544f214fcb3760c3ca2fbd2e07ab85b14b7d4dbb9ee5535743b8d218922ca60fb85c0e60f2fc7dc8bdfa1eb5d4d2baa870b19c198ccb3ddd24417d
+  languageName: node
+  linkType: hard
+
 "loupe@npm:^3.1.0, loupe@npm:^3.1.4":
   version: 3.1.4
   resolution: "loupe@npm:3.1.4"
@@ -1366,7 +1366,7 @@ __metadata:
   resolution: "rtc@workspace:."
   dependencies:
     "@napi-rs/cli": "npm:^2.18.4"
-    "@nearform/llm-chunk": "npm:^1.0.2"
+    llm-splitter: "npm:^0.3.0"
     vitest: "npm:^3.2.4"
   languageName: unknown
   linkType: soft
