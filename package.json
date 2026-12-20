@@ -27,7 +27,7 @@
   "license": "MIT",
   "devDependencies": {
     "@napi-rs/cli": "^2.18.4",
-    "@nearform/llm-chunk": "^1.0.2",
+    "llm-splitter": "^0.3.0",
     "vitest": "^3.2.4"
   },
   "engines": {
