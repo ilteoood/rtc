@@ -297,3 +297,19 @@ describe('split (coverage edge cases)', () => {
     expect(result[0]).toStrictEqual({ text: ['a'], start: 0, end: 1 })
   })
 })
+
+describe('getChunk large input', () => {
+  test('should slice lines across the helper threshold', () => {
+    const input = Array.from({ length: 40 }, (_, index) => `line-${index}-${'x'.repeat(index)}`)
+    expect(getChunk(input, 17, 113)).toStrictEqual([
+      'ne-2-xx',
+      'line-3-xxx',
+      'line-4-xxxx',
+      'line-5-xxxxx',
+      'line-6-xxxxxx',
+      'line-7-xxxxxxx',
+      'line-8-xxxxxxxx',
+      'line-9-xxxxxxx'
+    ])
+  })
+})
