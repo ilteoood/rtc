@@ -25,6 +25,7 @@
   "devDependencies": {
     "@napi-rs/cli": "^3.12.0",
     "llm-splitter": "^0.3.0",
+    "vite": "^7.0.0",
     "vitest": "^5.1.2"
   },
   "engines": {
