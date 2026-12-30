@@ -25,14 +25,14 @@
   "devDependencies": {
     "@napi-rs/cli": "^3.12.0",
     "llm-splitter": "^0.3.0",
-    "vite": "^7.0.0",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">= 20"
   },
   "resolutions": {
-    "vite": "^7.0.0"
+    "vite": "^8.4.6"
   },
   "scripts": {
     "artifacts": "napi artifacts",
